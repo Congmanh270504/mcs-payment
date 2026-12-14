@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -10,29 +11,44 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Congmanh270504/mcs-payment/internal/platform/config"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
+	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/postgres"
 )
 
-func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	dsn := os.Getenv("WALLET_DATABASE_URL")
+// version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
+var version = "dev"
 
-	if dsn == "" {
-		// Local connection docker compose
-		dsn = "postgres://payments:payments@localhost:5432/wallet?sslmode=disable"
+func main() {
+	cfg, err := loadConfig(config.New(os.LookupEnv))
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "wallet:", err)
+		os.Exit(2)
 	}
 
-	pool, err := postgres.NewPool(context.Background(), dsn)
+	logger := logging.New(os.Stdout, logging.Options{
+		Service: "wallet",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+
+	slog.SetDefault(logger)
+	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	pool, err := postgres.NewPool(context.Background(), cfg.DatabaseURL, int32(cfg.DBMaxConns))
+
 	if err != nil {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
 	}
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 	mux := http.NewServeMux()
+
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("health check", "remote", r.RemoteAddr)
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok"}` + "\n"))
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -40,18 +56,25 @@ func main() {
 		defer cancel()
 		w.Header().Set("Content-Type", "application/json")
 		if err := pool.Ping(ctx); err != nil {
-			logger.Warn("not ready: database unreachable", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"unvailable"}` + "\n"))
+			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
+			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
-		w.Write([]byte(`{"status":"ready"}` + "\n"))
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	mux.HandleFunc("/", httpx.NotFound)
+
+	
 	srv := &http.Server{
-		Addr:              ":8081",
-		Handler:           mux,
+		Addr: cfg.HTTPAddr,
+		Handler: httpx.Chain(mux,
+			httpx.RequestID,
+			httpx.AccessLog(logger),
+			httpx.Recover(logger),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -68,14 +91,14 @@ func main() {
 	<-ctx.Done()
 	logger.Info("shutting down gracefully")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("shutdown failed", "err", err)
 	}
 	logger.Info("server stopped")
-	// close the pool connections last  
+	// close the pool connections last
 	pool.Close()
 	logger.Info("database is closed")
 }

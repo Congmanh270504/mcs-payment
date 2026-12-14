@@ -34,3 +34,21 @@ test:
 DB ?= wallet
 query:
 	@docker compose exec -T postgres psql -U payments -d "$(DB)" -c "$(q)"
+
+.PHONY: run-wallet
+
+# Run the wallet service against the local database, stamped with a git version.
+VERSION ?= $(shell git describe --always --dirty)
+
+ifeq ($(OS),Windows_NT)
+	WALLET_BIN := bin/wallet.exe
+	RUN_WALLET := bin\wallet.exe
+else
+	WALLET_BIN := bin/wallet
+	RUN_WALLET := ./bin/wallet
+endif
+
+run-wallet: export WALLET_DATABASE_URL ?= $(DB_URL)
+run-wallet:
+	@go build -ldflags "-X main.version=$(VERSION)" -o $(WALLET_BIN) ./cmd/wallet
+	@$(RUN_WALLET)

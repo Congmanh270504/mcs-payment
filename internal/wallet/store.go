@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	appear "github.com/Congmanh270504/mcs-payment/internal/platform/apperr"
 	"github.com/Congmanh270504/mcs-payment/internal/wallet/walletdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,7 +30,7 @@ const (
 )
 
 // ErrAccountNotFound is returned when an account does not exist.
-var ErrAccountNotFound = errors.New("wallet: account not found")
+var ErrAccountNotFound = fmt.Errorf("account %w", appear.ErrNotFound)
 
 // Store is the wallet's data access layer, often called a repository. It wraps
 // the sqlc queries, and owns database transactions.
