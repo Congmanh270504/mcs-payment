@@ -3,7 +3,7 @@ SERVICE ?= wallet
 DB_URL  ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 MIGRATE := migrate -path db/$(SERVICE)/migrations -database "$(DB_URL)"
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new
+.PHONY: migrate-up migrate-down migrate-version migrate-new migrate-froce
 
 migrate-up:
 	@$(MIGRATE) up
@@ -15,8 +15,10 @@ migrate-version:
 	@$(MIGRATE) version
 
 migrate-new:
-	@test -n "$(name)" || (echo "usage: make migrate-new name=add_something" && exit 1)
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
+
+migrate-froce:
+	@$(MIGRATE) force $(v)
 
 .PHONY: generate test query
 

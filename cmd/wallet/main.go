@@ -15,6 +15,7 @@ import (
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/postgres"
+	"github.com/Congmanh270504/mcs-payment/internal/wallet"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -63,9 +64,12 @@ func main() {
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	// The wallet API, and a JSON 404
+	svc := wallet.NewService(wallet.NewStore(pool))
+	wallet.NewHandler(svc).Register(mux)
+
 	mux.HandleFunc("/", httpx.NotFound)
 
-	
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpx.Chain(mux,

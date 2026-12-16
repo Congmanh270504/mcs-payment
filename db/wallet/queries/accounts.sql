@@ -1,11 +1,17 @@
 -- name: CreateAccount :one 
-INSERT INTO accounts (owner_id, name, currency, normal_balance)
-VALUES($1, $2, $3, $4)
+INSERT INTO accounts (kind, owner_id, name, currency, normal_balance)
+VALUES($1, $2, $3, $4, $5)
 RETURNING *;
 -- name: GetAccount :one 
 SELECT *
 FROM accounts
 WHERE id = $1;
+-- name: GetSystemAccount :one
+SELECT *
+FROM accounts
+where kind = 'system'
+    AND name = $1
+    AND currency = $2;
 -- name: ListAccountByOwner :many
 SELECT *
 FROM accounts
