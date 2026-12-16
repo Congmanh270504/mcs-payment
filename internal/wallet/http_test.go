@@ -10,15 +10,20 @@ import (
 	"testing"
 
 	"github.com/Congmanh270504/mcs-payment/internal/wallet"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
+
+func init() {
+	gin.SetMode(gin.TestMode)
+}
 
 // newAPI returns the wallet API on the test database, wired up like main does.
 func newAPI(t *testing.T) http.Handler {
 	t.Helper()
-	mux := http.NewServeMux()
-	wallet.NewHandler(wallet.NewService(newStore(t))).Register(mux)
-	return mux
+	r := gin.New()
+	wallet.NewHandler(wallet.NewService(newStore(t))).Register(r)
+	return r
 }
 
 // call sends one request to api, and returns the recorded response.

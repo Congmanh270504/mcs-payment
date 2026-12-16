@@ -12,7 +12,12 @@ import (
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
+	"github.com/gin-gonic/gin"
 )
+
+func init() {
+	gin.SetMode(gin.TestMode)
+}
 
 func TestRequestID(t *testing.T) {
 	tests := []struct {
@@ -26,13 +31,16 @@ func TestRequestID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var seen string
-			h := httpx.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				seen = httpx.RequestIDFrom(r.Context())
-			}))
+			r := gin.New()
+			r.Use(httpx.RequestID())
+			r.GET("/", func(c *gin.Context) {
+				seen = httpx.RequestIDFrom(c.Request.Context())
+				c.Status(http.StatusOK)
+			})
 			req := httptest.NewRequest("GET", "/", nil)
 			req.Header.Set(httpx.RequestIDHeader, tt.header)
 			rr := httptest.NewRecorder()
-			h.ServeHTTP(rr, req)
+			r.ServeHTTP(rr, req)
 
 			got := rr.Header().Get(httpx.RequestIDHeader)
 			if got == "" || got != seen {
@@ -52,14 +60,15 @@ func newLogger(buf *bytes.Buffer) *slog.Logger {
 
 func TestAccessLog(t *testing.T) {
 	var buf bytes.Buffer
-	h := httpx.Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusTeapot)
-		w.Write([]byte("short and stout"))
-	}), httpx.RequestID, httpx.AccessLog(newLogger(&buf)))
+	r := gin.New()
+	r.Use(httpx.RequestID(), httpx.AccessLog(newLogger(&buf)))
+	r.GET("/teapot", func(c *gin.Context) {
+		c.Data(http.StatusTeapot, "text/plain", []byte("short and stout"))
+	})
 
 	req := httptest.NewRequest("GET", "/teapot", nil)
 	req.Header.Set(httpx.RequestIDHeader, "req-1")
-	h.ServeHTTP(httptest.NewRecorder(), req)
+	r.ServeHTTP(httptest.NewRecorder(), req)
 
 	var line map[string]any
 	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
@@ -78,12 +87,14 @@ func TestAccessLog(t *testing.T) {
 
 func TestRecover(t *testing.T) {
 	var buf bytes.Buffer
-	h := httpx.Chain(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	r := gin.New()
+	r.Use(httpx.RequestID(), httpx.Recover(newLogger(&buf)))
+	r.GET("/", func(c *gin.Context) {
 		panic("something broke")
-	}), httpx.RequestID, httpx.Recover(newLogger(&buf)))
+	})
 
 	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
+	r.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
 
 	if rr.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rr.Code)
@@ -99,16 +110,16 @@ func TestRecover(t *testing.T) {
 
 func TestChainOrder(t *testing.T) {
 	var order []string
-	mark := func(name string) httpx.Middleware {
-		return func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				order = append(order, name)
-				next.ServeHTTP(w, r)
-			})
+	mark := func(name string) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			order = append(order, name)
+			c.Next()
 		}
 	}
-	h := httpx.Chain(http.NotFoundHandler(), mark("first"), mark("second"), mark("third"))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	r := gin.New()
+	r.Use(mark("first"), mark("second"), mark("third"))
+	r.NoRoute(httpx.NotFound)
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
 
 	if want := []string{"first", "second", "third"}; !slices.Equal(order, want) {
 		t.Errorf("order = %v, want %v", order, want)

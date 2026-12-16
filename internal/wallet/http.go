@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
+	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
 
@@ -57,64 +58,65 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-func (h *Handler) Register(mux *http.ServeMux) {
-	mux.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
-	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
-	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
-	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
-	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
+func (h *Handler) Register(r gin.IRouter) {
+	v1 := r.Group("/v1/wallets")
+	v1.POST("", httpx.Handle(h.createWallet))
+	v1.GET("/:id", httpx.Handle(h.getWallet))
+	v1.GET("/:id/balance", httpx.Handle(h.getBalance))
+	v1.POST("/:id/deposits", httpx.Handle(h.deposit))
+	v1.GET("/:id/entries", httpx.Handle(h.listEntries))
 }
 
 // walletID reads the wallet ID from the URL. An ID that isn't a UUID can't
 // name a wallet, so it's a 404, just like an unknown one.
-func walletID(r *http.Request) (uuid.UUID, error) {
-	id, err := uuid.Parse(r.PathValue("id"))
+func walletID(c *gin.Context) (uuid.UUID, error) {
+	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return uuid.Nil, ErrWalletNotFound
 	}
 	return id, nil
 }
 
-func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
+func (h *Handler) createWallet(c *gin.Context) error {
 	var req struct {
 		OwnerID  string `json:"owner_id"`
 		Currency string `json:"currency"`
 	}
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+	if err := httpx.DecodeJSON(c, &req); err != nil {
 		return err
 	}
-	acc, err := h.svc.CreateWallet(r.Context(), req.OwnerID, req.Currency)
+	acc, err := h.svc.CreateWallet(c.Request.Context(), req.OwnerID, req.Currency)
 	if err != nil {
 		return err
 	}
-	w.Header().Set("location", "v1/wallets"+acc.ID.String())
-	httpx.WriteJSON(w, r, http.StatusCreated, toWallet(acc))
+	c.Header("location", "v1/wallets/"+acc.ID.String())
+	c.JSON(http.StatusCreated, toWallet(acc))
 	return nil
 }
 
-func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
+func (h *Handler) getWallet(c *gin.Context) error {
+	id, err := walletID(c)
 	if err != nil {
 		return err
 	}
-	acc, err := h.svc.Wallet(r.Context(), id)
+	acc, err := h.svc.Wallet(c.Request.Context(), id)
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, toWallet(acc))
+	c.JSON(http.StatusOK, toWallet(acc))
 	return nil
 }
 
-func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
+func (h *Handler) getBalance(c *gin.Context) error {
+	id, err := walletID(c)
 	if err != nil {
 		return err
 	}
-	b, err := h.svc.Balance(r.Context(), id)
+	b, err := h.svc.Balance(c.Request.Context(), id)
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, balanceResponse{
+	c.JSON(http.StatusOK, balanceResponse{
 		WalletID: b.AccountID,
 		Balance: Money{Amount: b.Balance,
 			Currency: b.Currency,
@@ -123,23 +125,23 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
+func (h *Handler) deposit(c *gin.Context) error {
+	id, err := walletID(c)
 	if err != nil {
 		return err
 	}
 
 	var amount Money
 
-	if err := httpx.DecodeJSON(w, r, &amount); err != nil {
+	if err := httpx.DecodeJSON(c, &amount); err != nil {
 		return err
 	}
 
-	d, err := h.svc.Deposit(r.Context(), id, amount)
+	d, err := h.svc.Deposit(c.Request.Context(), id, amount)
 	if err != nil {
 		return err
 	}
-	httpx.WriteJSON(w, r, http.StatusCreated, depositResponse{
+	c.JSON(http.StatusCreated, depositResponse{
 		TransactionID: d.ID,
 		WalletID:      id,
 		Amount:        amount,
@@ -148,17 +150,17 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
+func (h *Handler) listEntries(c *gin.Context) error {
+	id, err := walletID(c)
 	if err != nil {
 		return err
 	}
 
-	limit, err := httpx.QueryInt(r, "limit", DefaultPageSize)
+	limit, err := httpx.QueryInt(c, "limit", DefaultPageSize)
 	if err != nil {
 		return err
 	}
-	page, err := h.svc.Entries(r.Context(), id, r.URL.Query().Get("cursor"), limit)
+	page, err := h.svc.Entries(c.Request.Context(), id, c.Query("cursor"), limit)
 	if err != nil {
 		return err
 	}
@@ -178,6 +180,6 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 			CreatedAt: e.CreatedAt,
 		}
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, resp)
+	c.JSON(http.StatusOK, resp)
 	return nil
 }

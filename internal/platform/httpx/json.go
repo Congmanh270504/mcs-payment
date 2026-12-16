@@ -7,30 +7,21 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/gin-gonic/gin"
 )
 
 const maxBodyBytes = 1 << 20 // 1MB
 
-func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
-	body, err := json.Marshal(v)
-	if err != nil {
-		Error(w, r, fmt.Errorf("encode respone: %w", err))
-		return
-	}
-	writeBody(w, status, body)
-}
-
-func writeBody(w http.ResponseWriter, status int, body []byte) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	w.Write(append(body, '\n'))
+func writeBody(c *gin.Context, status int, body []byte) {
+	c.Data(status, "application/json", append(body, '\n'))
 }
 
 // DecodeJSON reads the request body into dst. It is strict on purpose: one
 // JSON value, at most 1 MiB, and no fields that dst doesn't have. Problems
 // come back as errors that Error turns into a 400 or a 413.
-func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+func DecodeJSON(c *gin.Context, dst any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return decodeError(err)

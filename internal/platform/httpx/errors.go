@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	apperr "github.com/Congmanh270504/mcs-payment/internal/platform/apperr"
+	"github.com/gin-gonic/gin"
 )
 
 // errorBody is the shape of every error response, from every service.
@@ -18,8 +19,8 @@ type errorBody struct {
 type errorDetail struct {
 	Code      string            `json:"code"`
 	Message   string            `json:"message"`
-	RequestID string            `json:"request_id,omitemty"`
-	Fields    map[string]string `json:"fields,omitemty"`
+	RequestID string            `json:"request_id,omitempty"`
+	Fields    map[string]string `json:"fields,omitempty"`
 }
 
 // classify maps an error to an HTTP status and a stable error code. It's the
@@ -28,13 +29,18 @@ type errorDetail struct {
 func classify(err error) (int, string) {
 	var reqErr *requestError
 	var valErr *apperr.ValidationError
+	var ruleErr *apperr.RuleError
 	switch {
 	case errors.As(err, &reqErr):
 		return reqErr.status, reqErr.code
 	case errors.As(err, &valErr):
 		return http.StatusUnprocessableEntity, "invalid_input"
+	case errors.As(err, &ruleErr):
+		return http.StatusUnprocessableEntity, ruleErr.Code
 	case errors.Is(err, apperr.ErrNotFound):
 		return http.StatusNotFound, "not_found"
+	case errors.Is(err, apperr.ErrWrongMethod):
+		return http.StatusMethodNotAllowed, "method_not_allowed"
 	case errors.Is(err, apperr.ErrConflict):
 		return http.StatusConflict, "conflict"
 	default:
@@ -46,28 +52,35 @@ func classify(err error) (int, string) {
 // Error sends err to the client as a JSON error response. Client errors show
 // the error's message, so wrap them with words a client can read. Anything
 // else is our fault: it gets logged, and the client sees a generic message.
-func Error(w http.ResponseWriter, r *http.Request, err error) {
+func Error(c *gin.Context, err error) {
 	status, code := classify(err)
 	d := errorDetail{Code: code, Message: err.Error()}
 	if valErr, ok := errors.AsType[*apperr.ValidationError](err); ok {
 		d.Fields = valErr.Fields
 	}
 	if status >= 500 {
-		slog.ErrorContext(r.Context(), "request failed", "err", err)
+		slog.ErrorContext(c.Request.Context(), "request failed", "err", err)
 		d.Message = "internal server error"
 	}
-	writeError(w, r, status, d)
+	writeError(c, status, d)
+	c.Abort()
 }
 
-func writeError(w http.ResponseWriter, r *http.Request, status int, d errorDetail) {
-	d.RequestID = RequestIDFrom(r.Context())
+func writeError(c *gin.Context, status int, d errorDetail) {
+	d.RequestID = RequestIDFrom(c.Request.Context())
 	// A struct of strings always encodes, so there's no error to handle.
 	body, _ := json.Marshal(errorBody{Error: d})
-	writeBody(w, status, body)
+	writeBody(c, status, body)
 }
 
 // NotFound answers requests that match no route with a JSON 404, instead of
-// net/http's plain-text one.
-func NotFound(w http.ResponseWriter, r *http.Request) {
-	Error(w, r, fmt.Errorf("route %w", apperr.ErrNotFound))
+// Gin's plain-text one.
+func NotFound(c *gin.Context) {
+	Error(c, fmt.Errorf("route %w", apperr.ErrNotFound))
+}
+
+// WrongMethod answers requests with an unsupported HTTP method on a matched
+// route with a JSON 405, instead of Gin's plain-text one.
+func WrongMethod(c *gin.Context) {
+	Error(c, fmt.Errorf("%w || %s", apperr.ErrWrongMethod, c.Request.URL.Path))
 }

@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"log/slog"
-	"net/http"
 
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
+	"github.com/gin-gonic/gin"
 )
 
 // RequestIDHeader carries a request's ID between services, and back to clients.
@@ -35,18 +35,19 @@ func validRequestID(id string) bool {
 // so one ID can follow a request across services, and makes a new one
 // otherwise. The ID goes into the context, onto every log line, and back to
 // the client in the response header.
-func RequestID(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(RequestIDHeader)
+func RequestID() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.GetHeader(RequestIDHeader)
 
 		if !validRequestID(id) {
 			id = rand.Text()
 		}
-		ctx := context.WithValue(r.Context(), requestIDkey{}, id)
+		ctx := context.WithValue(c.Request.Context(), requestIDkey{}, id)
 		ctx = logging.With(ctx, slog.String("request_id", id))
-		w.Header().Set(RequestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+		c.Request = c.Request.WithContext(ctx)
+		c.Header(RequestIDHeader, id)
+		c.Next()
+	}
 }
 
 // RequestIDFrom returns the ID of the request that ctx belongs to, or "".

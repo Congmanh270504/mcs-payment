@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
+	"github.com/gin-gonic/gin"
 )
 
 func TestDecodeJSON(t *testing.T) {
@@ -26,18 +27,19 @@ func TestDecodeJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r := gin.New()
+			r.POST("/", httpx.Handle(func(c *gin.Context) error {
 				var in struct {
 					Amount int64 `json:"amount"`
 				}
-				if err := httpx.DecodeJSON(w, r, &in); err != nil {
-					httpx.Error(w, r, err)
-					return
+				if err := httpx.DecodeJSON(c, &in); err != nil {
+					return err
 				}
-				httpx.WriteJSON(w, r, http.StatusOK, in)
-			})
+				c.JSON(http.StatusOK, in)
+				return nil
+			}))
 			rr := httptest.NewRecorder()
-			h.ServeHTTP(rr, httptest.NewRequest("POST", "/", strings.NewReader(tt.body)))
+			r.ServeHTTP(rr, httptest.NewRequest("POST", "/", strings.NewReader(tt.body)))
 
 			if rr.Code != tt.status {
 				t.Fatalf("status = %d, want %d: %s", rr.Code, tt.status, rr.Body)

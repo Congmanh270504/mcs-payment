@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("conflict")
+	ErrNotFound    = errors.New("not found")
+	ErrWrongMethod = errors.New("wrong method")
+	ErrConflict    = errors.New("conflict")
 )
 
 type ValidationError struct {
@@ -36,4 +37,20 @@ func (v *ValidationError) Err() error {
 func (v *ValidationError) Error() string {
 	fields := slices.Sorted(maps.Keys(v.Fields))
 	return "invalid input: " + strings.Join(fields, ", ")
+}
+
+type RuleError struct {
+	Code    string
+	Message string
+}
+
+func NewRule(code, message string) *RuleError {
+	return &RuleError{
+		Code:    code,
+		Message: message,
+	}
+}
+
+func (r *RuleError) Error() string {
+	return r.Message
 }

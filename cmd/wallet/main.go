@@ -16,6 +16,7 @@ import (
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/postgres"
 	"github.com/Congmanh270504/mcs-payment/internal/wallet"
+	"github.com/gin-gonic/gin"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -46,37 +47,40 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
-	mux := http.NewServeMux()
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(
+		httpx.RequestID(),
+		httpx.AccessLog(logger),
+		httpx.Recover(logger),
+	)
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
+	r.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, map[string]string{"status": "ok"})
 	})
 
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	r.GET("/readyz", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
-		w.Header().Set("Content-Type", "application/json")
 		if err := pool.Ping(ctx); err != nil {
 			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
-			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+			c.JSON(http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
+		c.JSON(http.StatusOK, map[string]string{"status": "ready"})
 	})
 
 	// The wallet API, and a JSON 404
 	svc := wallet.NewService(wallet.NewStore(pool))
-	wallet.NewHandler(svc).Register(mux)
+	wallet.NewHandler(svc).Register(r)
 
-	mux.HandleFunc("/", httpx.NotFound)
+	r.HandleMethodNotAllowed = true
+	r.NoMethod(httpx.WrongMethod)
+	r.NoRoute(httpx.NotFound)
 
 	srv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpx.Chain(mux,
-			httpx.RequestID,
-			httpx.AccessLog(logger),
-			httpx.Recover(logger),
-		),
+		Addr:              cfg.HTTPAddr,
+		Handler:           r,
 		ReadHeaderTimeout: 5 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
