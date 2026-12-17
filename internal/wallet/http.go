@@ -28,6 +28,13 @@ type (
 		Amount        Money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
 	}
+	transferResponse struct {
+		TransactionID uuid.UUID `json:"transaction_id"`
+		From          uuid.UUID `json:"from"`
+		To            uuid.UUID `json:"to"`
+		Amount        Money     `json:"amount"`
+		CreatedAt     time.Time `json:"created_at"`
+	}
 	entryResponse struct {
 		ID            int64     `json:"id"`
 		TransactionID uuid.UUID `json:"transaction_id"`
@@ -59,12 +66,13 @@ func NewHandler(svc *Service) *Handler {
 }
 
 func (h *Handler) Register(r gin.IRouter) {
-	v1 := r.Group("/v1/wallets")
-	v1.POST("", httpx.Handle(h.createWallet))
-	v1.GET("/:id", httpx.Handle(h.getWallet))
-	v1.GET("/:id/balance", httpx.Handle(h.getBalance))
-	v1.POST("/:id/deposits", httpx.Handle(h.deposit))
-	v1.GET("/:id/entries", httpx.Handle(h.listEntries))
+	v1 := r.Group("/v1")
+	v1.POST("/wallets", httpx.Handle(h.createWallet))
+	v1.GET("/wallets/:id", httpx.Handle(h.getWallet))
+	v1.GET("/wallets/:id/balance", httpx.Handle(h.getBalance))
+	v1.POST("/wallets/:id/deposits", httpx.Handle(h.deposit))
+	v1.GET("/wallets/:id/entries", httpx.Handle(h.listEntries))
+	v1.POST("/transfers", httpx.Handle(h.transfer))
 }
 
 // walletID reads the wallet ID from the URL. An ID that isn't a UUID can't
@@ -146,6 +154,35 @@ func (h *Handler) deposit(c *gin.Context) error {
 		WalletID:      id,
 		Amount:        amount,
 		CreatedAt:     d.CreatedAt,
+	})
+	return nil
+}
+
+func (h *Handler) transfer(c *gin.Context) error {
+	var req struct {
+		From     string `json:"from"`
+		To       string `json:"to"`
+		Amount   int64  `json:"amount"`
+		Currency string `json:"currency"`
+	}
+	if err := httpx.DecodeJSON(c, &req); err != nil {
+		return err
+	}
+	amount := Money{
+		Amount:   req.Amount,
+		Currency: req.Currency,
+	}
+
+	tr, err := h.svc.Transfer(c.Request.Context(), req.From, req.To, amount)
+	if err != nil {
+		return err
+	}
+	c.JSON(http.StatusCreated, transferResponse{
+		TransactionID: tr.TransactionID,
+		From:          tr.From,
+		To:            tr.To,
+		Amount:        amount,
+		CreatedAt:     tr.CreatedAt,
 	})
 	return nil
 }
