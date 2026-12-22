@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/idempotency"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // The API's JSON shapes. They're separate from the database models on
@@ -59,10 +61,36 @@ func toWallet(a Account) walletResponse {
 
 type Handler struct {
 	svc *Service
+	key *idempotency.Store
 }
 
-func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc}
+// NewHandler returns a Handler that serves svc. Requests that move money run
+// once per idempotency key, and keys keeps those.
+func NewHandler(svc *Service, key *idempotency.Store) *Handler {
+	return &Handler{svc: svc, key: key}
+}
+
+func caller(*http.Request) string {
+	return "anonymous"
+}
+
+// idempotent runs a request that moves money once per idempotency key. req is
+// the decoded request body, for the key's fingerprint. do runs inside the
+// database transaction that completes the key, with a Service bound to it, so
+// the money moves and the key completes together, or not at all.
+func (h *Handler) idempotent(c *gin.Context, req any, do func(svc *Service) (idempotency.Response, error)) error {
+	key, err := idempotency.NewKey(c, caller(c.Request), req)
+	if err != nil {
+		return err
+	}
+	resq, err := h.key.Run(c, key, func(tx pgx.Tx) (idempotency.Response, error) {
+		return do(h.svc.WithTx(tx))
+	})
+	if err != nil {
+		return err
+	}
+	resq.Write(c)
+	return nil
 }
 
 func (h *Handler) Register(r gin.IRouter) {
@@ -145,17 +173,18 @@ func (h *Handler) deposit(c *gin.Context) error {
 		return err
 	}
 
-	d, err := h.svc.Deposit(c.Request.Context(), id, amount)
-	if err != nil {
-		return err
-	}
-	c.JSON(http.StatusCreated, depositResponse{
-		TransactionID: d.ID,
-		WalletID:      id,
-		Amount:        amount,
-		CreatedAt:     d.CreatedAt,
+	return h.idempotent(c, amount, func(svc *Service) (idempotency.Response, error) {
+		tx, err := svc.Deposit(c.Request.Context(), id, amount)
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+		return idempotency.JSON(http.StatusCreated, depositResponse{
+			TransactionID: tx.ID,
+			WalletID:      id,
+			Amount:        amount,
+			CreatedAt:     tx.CreatedAt,
+		})
 	})
-	return nil
 }
 
 func (h *Handler) transfer(c *gin.Context) error {
@@ -168,23 +197,21 @@ func (h *Handler) transfer(c *gin.Context) error {
 	if err := httpx.DecodeJSON(c, &req); err != nil {
 		return err
 	}
-	amount := Money{
-		Amount:   req.Amount,
-		Currency: req.Currency,
-	}
 
-	tr, err := h.svc.Transfer(c.Request.Context(), req.From, req.To, amount)
-	if err != nil {
-		return err
-	}
-	c.JSON(http.StatusCreated, transferResponse{
-		TransactionID: tr.TransactionID,
-		From:          tr.From,
-		To:            tr.To,
-		Amount:        amount,
-		CreatedAt:     tr.CreatedAt,
+	return h.idempotent(c, req, func(svc *Service) (idempotency.Response, error) {
+		amount := Money{Amount: req.Amount, Currency: req.Currency}
+		tr, err := svc.Transfer(c.Request.Context(), req.From, req.To, amount)
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+		return idempotency.JSON(http.StatusCreated, transferResponse{
+			TransactionID: tr.TransactionID,
+			From:          tr.From,
+			To:            tr.To,
+			Amount:        tr.Amount,
+			CreatedAt:     tr.CreatedAt,
+		})
 	})
-	return nil
 }
 
 func (h *Handler) listEntries(c *gin.Context) error {

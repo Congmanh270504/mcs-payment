@@ -13,8 +13,10 @@ import (
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/config"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/idempotency"
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/postgres"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/redis"
 	"github.com/Congmanh270504/mcs-payment/internal/wallet"
 	"github.com/gin-gonic/gin"
 )
@@ -46,6 +48,18 @@ func main() {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
 	}
+	rdb, err := redis.NewRedis(cfg.RedisUrl)
+	if err != nil {
+		logger.Error("connect to redis", "err", err)
+		os.Exit(1)
+	}
+
+	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		logger.Warn("redis unreachable, idempotency keys use postgres only", "err", err)
+	} else {
+		logger.Info("connected to redis")
+	}
+	
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -72,7 +86,8 @@ func main() {
 
 	// The wallet API, and a JSON 404
 	svc := wallet.NewService(wallet.NewStore(pool))
-	wallet.NewHandler(svc).Register(r)
+	key := idempotency.NewStore(pool, rdb)
+	wallet.NewHandler(svc, key).Register(r)
 
 	r.HandleMethodNotAllowed = true
 	r.NoMethod(httpx.WrongMethod)
@@ -87,6 +102,9 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	// forget key after 1 hour
+	go key.Cleanup(ctx, time.Hour)
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
@@ -108,5 +126,6 @@ func main() {
 	logger.Info("server stopped")
 	// close the pool connections last
 	pool.Close()
-	logger.Info("database is closed")
+	rdb.Close()
+	logger.Info("database and redis client closed")
 }

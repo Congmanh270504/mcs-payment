@@ -45,6 +45,13 @@ var ErrAccountExit = fmt.Errorf("%w: account already exit", appear.ErrConflict)
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
+	tx   pgx.Tx
+}
+
+// WithTx returns a Store that runs everything inside tx, a transaction that
+// belongs to the caller: the caller commits it, and retries it.
+func (s *Store) WithTx(tx pgx.Tx) *Store {
+	return &Store{pool: s.pool, q: s.q.WithTx(tx), tx: tx}
 }
 
 // NewStore returns a Store that runs its queries on pool.
