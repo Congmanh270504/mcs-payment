@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
@@ -78,29 +79,30 @@ func caller(*http.Request) string {
 // the decoded request body, for the key's fingerprint. do runs inside the
 // database transaction that completes the key, with a Service bound to it, so
 // the money moves and the key completes together, or not at all.
-func (h *Handler) idempotent(c *gin.Context, req any, do func(svc *Service) (idempotency.Response, error)) error {
+func (h *Handler) idempotent(c *gin.Context, req any, do func(svc *Service) (idempotency.Response, error)) {
 	key, err := idempotency.NewKey(c, caller(c.Request), req)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	resq, err := h.key.Run(c, key, func(tx pgx.Tx) (idempotency.Response, error) {
 		return do(h.svc.WithTx(tx))
 	})
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	resq.Write(c)
-	return nil
 }
 
 func (h *Handler) Register(r gin.IRouter) {
 	v1 := r.Group("/v1")
-	v1.POST("/wallets", httpx.Handle(h.createWallet))
-	v1.GET("/wallets/:id", httpx.Handle(h.getWallet))
-	v1.GET("/wallets/:id/balance", httpx.Handle(h.getBalance))
-	v1.POST("/wallets/:id/deposits", httpx.Handle(h.deposit))
-	v1.GET("/wallets/:id/entries", httpx.Handle(h.listEntries))
-	v1.POST("/transfers", httpx.Handle(h.transfer))
+	v1.POST("/wallets", h.createWallet)
+	v1.GET("/wallets/:id", h.getWallet)
+	v1.GET("/wallets/:id/balance", h.getBalance)
+	v1.POST("/wallets/:id/deposits", h.deposit)
+	v1.GET("/wallets/:id/entries", h.listEntries)
+	v1.POST("/transfers", h.transfer)
 }
 
 // walletID reads the wallet ID from the URL. An ID that isn't a UUID can't
@@ -113,44 +115,48 @@ func walletID(c *gin.Context) (uuid.UUID, error) {
 	return id, nil
 }
 
-func (h *Handler) createWallet(c *gin.Context) error {
+func (h *Handler) createWallet(c *gin.Context) {
 	var req struct {
 		OwnerID  string `json:"owner_id"`
 		Currency string `json:"currency"`
 	}
 	if err := httpx.DecodeJSON(c, &req); err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	acc, err := h.svc.CreateWallet(c.Request.Context(), req.OwnerID, req.Currency)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	c.Header("location", "v1/wallets/"+acc.ID.String())
 	c.JSON(http.StatusCreated, toWallet(acc))
-	return nil
 }
 
-func (h *Handler) getWallet(c *gin.Context) error {
+func (h *Handler) getWallet(c *gin.Context) {
 	id, err := walletID(c)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	acc, err := h.svc.Wallet(c.Request.Context(), id)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, toWallet(acc))
-	return nil
 }
 
-func (h *Handler) getBalance(c *gin.Context) error {
+func (h *Handler) getBalance(c *gin.Context) {
 	id, err := walletID(c)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	b, err := h.svc.Balance(c.Request.Context(), id)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	c.JSON(http.StatusOK, balanceResponse{
 		WalletID: b.AccountID,
@@ -158,22 +164,23 @@ func (h *Handler) getBalance(c *gin.Context) error {
 			Currency: b.Currency,
 		},
 	})
-	return nil
 }
 
-func (h *Handler) deposit(c *gin.Context) error {
+func (h *Handler) deposit(c *gin.Context) {
 	id, err := walletID(c)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 
 	var amount Money
 
 	if err := httpx.DecodeJSON(c, &amount); err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 
-	return h.idempotent(c, amount, func(svc *Service) (idempotency.Response, error) {
+	h.idempotent(c, amount, func(svc *Service) (idempotency.Response, error) {
 		tx, err := svc.Deposit(c.Request.Context(), id, amount)
 		if err != nil {
 			return idempotency.Response{}, err
@@ -187,7 +194,7 @@ func (h *Handler) deposit(c *gin.Context) error {
 	})
 }
 
-func (h *Handler) transfer(c *gin.Context) error {
+func (h *Handler) transfer(c *gin.Context) {
 	var req struct {
 		From     string `json:"from"`
 		To       string `json:"to"`
@@ -195,10 +202,11 @@ func (h *Handler) transfer(c *gin.Context) error {
 		Currency string `json:"currency"`
 	}
 	if err := httpx.DecodeJSON(c, &req); err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 
-	return h.idempotent(c, req, func(svc *Service) (idempotency.Response, error) {
+	h.idempotent(c, req, func(svc *Service) (idempotency.Response, error) {
 		amount := Money{Amount: req.Amount, Currency: req.Currency}
 		tr, err := svc.Transfer(c.Request.Context(), req.From, req.To, amount)
 		if err != nil {
@@ -214,19 +222,24 @@ func (h *Handler) transfer(c *gin.Context) error {
 	})
 }
 
-func (h *Handler) listEntries(c *gin.Context) error {
+func (h *Handler) listEntries(c *gin.Context) {
 	id, err := walletID(c)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 
-	limit, err := httpx.QueryInt(c, "limit", DefaultPageSize)
+	limitStr := c.DefaultQuery("limit", strconv.Itoa(DefaultPageSize))
+	limit, err := strconv.Atoi(limitStr)
+
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	page, err := h.svc.Entries(c.Request.Context(), id, c.Query("cursor"), limit)
 	if err != nil {
-		return err
+		httpx.Error(c, err)
+		return
 	}
 	resp := entriesResponse{
 		Entries:    make([]entryResponse, len(page.Entries)),
@@ -245,5 +258,4 @@ func (h *Handler) listEntries(c *gin.Context) error {
 		}
 	}
 	c.JSON(http.StatusOK, resp)
-	return nil
 }

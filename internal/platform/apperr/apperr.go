@@ -8,9 +8,10 @@ import (
 )
 
 var (
-	ErrNotFound    = errors.New("not found")
-	ErrWrongMethod = errors.New("wrong method")
-	ErrConflict    = errors.New("conflict")
+	ErrNotFound        = errors.New("not found")
+	ErrWrongMethod     = errors.New("wrong method")
+	ErrConflict        = errors.New("conflict")
+	ErrUnauthenticated = errors.New("unauthenticated")
 )
 
 type ValidationError struct {

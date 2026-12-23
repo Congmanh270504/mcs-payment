@@ -28,16 +28,16 @@ func TestDecodeJSON(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := gin.New()
-			r.POST("/", httpx.Handle(func(c *gin.Context) error {
+			r.POST("/", func(c *gin.Context) {
 				var in struct {
 					Amount int64 `json:"amount"`
 				}
 				if err := httpx.DecodeJSON(c, &in); err != nil {
-					return err
+					httpx.Error(c, err)
+					return
 				}
 				c.JSON(http.StatusOK, in)
-				return nil
-			}))
+			})
 			rr := httptest.NewRecorder()
 			r.ServeHTTP(rr, httptest.NewRequest("POST", "/", strings.NewReader(tt.body)))
 
