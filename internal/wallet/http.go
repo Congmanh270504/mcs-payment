@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Congmanh270504/mcs-payment/internal/platform/apperr"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/idempotency"
 	"github.com/gin-gonic/gin"
@@ -231,9 +232,10 @@ func (h *Handler) listEntries(c *gin.Context) {
 
 	limitStr := c.DefaultQuery("limit", strconv.Itoa(DefaultPageSize))
 	limit, err := strconv.Atoi(limitStr)
-
 	if err != nil {
-		httpx.Error(c, err)
+		var v apperr.ValidationError
+		v.Add("limit", "must be a number")
+		httpx.Error(c, v.Err())
 		return
 	}
 	page, err := h.svc.Entries(c.Request.Context(), id, c.Query("cursor"), limit)

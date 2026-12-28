@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	walletv1 "github.com/Congmanh270504/mcs-payment/gen/wallet/v1"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/authn"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/config"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/grpcx"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/idempotency"
 	logging "github.com/Congmanh270504/mcs-payment/internal/platform/loggin"
@@ -19,6 +24,9 @@ import (
 	"github.com/Congmanh270504/mcs-payment/internal/platform/redis"
 	"github.com/Congmanh270504/mcs-payment/internal/wallet"
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -59,7 +67,15 @@ func main() {
 	} else {
 		logger.Info("connected to redis")
 	}
-	
+
+	pub, err := authn.ReadPublicKey(cfg.PublicKeyFile)
+
+	if err != nil {
+		logger.Error("read auth public key", "err", err)
+		os.Exit(1)
+	}
+	vertifier := authn.NewVerifier(pub)
+
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -86,13 +102,25 @@ func main() {
 
 	// The wallet API, and a JSON 404
 	svc := wallet.NewService(wallet.NewStore(pool))
-	key := idempotency.NewStore(pool, rdb)
-	wallet.NewHandler(svc, key).Register(r)
+	keys := idempotency.NewStore(pool, rdb)
+	wallet.NewHandler(svc, keys).Register(r)
 
 	r.HandleMethodNotAllowed = true
 	r.NoMethod(httpx.WrongMethod)
 	r.NoRoute(httpx.NotFound)
 
+	// The same service, over gRPC, for our other services. Every RPC needs an
+	// access token, except health checks.
+	public := healthpb.Health_ServiceDesc.ServiceName
+	grpcSrv := grpcx.NewServer(logger, vertifier.UnaryInterceptor(public))
+	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, keys))
+	healthSrv := health.NewServer()
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
+	// Reflection lets tools like grpcurl discover our API. Handy in
+	// development; in production, the contract is the .proto file.
+	if cfg.Env == "development" {
+		reflection.Register(grpcSrv)
+	}
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           r,
@@ -104,12 +132,25 @@ func main() {
 	defer stop()
 
 	// forget key after 1 hour
-	go key.Cleanup(ctx, time.Hour)
+	go keys.Cleanup(ctx, time.Hour)
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	lis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("grpc listen", "err", err)
+		os.Exit(1)
+	}
+	go func() {
+		logger.Info("grpc server listening", "addr", cfg.GRPCAddr)
+		if err := grpcSrv.Serve(lis); err != nil {
+			logger.Error("grpc server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
@@ -120,10 +161,19 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
-	logger.Info("server stopped")
+	// Health checks fail first, so load balancers stop sending us traffic.
+	// Then both servers drain at the same time, within one deadline.
+	healthSrv.Shutdown()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("http shutdown failed", "err", err)
+		}
+	})
+	wg.Go(func() { grpcx.Shutdown(shutdownCtx, grpcSrv) })
+	wg.Wait()
+	logger.Info("servers stopped")
+
 	// close the pool connections last
 	pool.Close()
 	rdb.Close()
