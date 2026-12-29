@@ -31,7 +31,8 @@ generate:
 # Integration tests use the local Docker Postgres. Without this URL they skip.
 WALLET_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/wallet?sslmode=disable
 AUTH_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/auth?sslmode=disable
-export WALLET_TEST_DATABASE_URL AUTH_TEST_DATABASE_URL
+REDIS_TEST_URL ?= redis://localhost:6379/1
+export WALLET_TEST_DATABASE_URL AUTH_TEST_DATABASE_URL REDIS_TEST_URL
 
 PKGS ?= ./...
 
@@ -42,7 +43,7 @@ DB ?= wallet
 query:
 	@docker compose exec -T postgres psql -U payments -d "$(DB)" -c "$(q)"
 
-.PHONY: run-wallet run-auth keys
+.PHONY: run-wallet run-auth run-gateway keys
 
 # Run the wallet service against the local database, stamped with a git version.
 VERSION ?= $(shell git describe --always --dirty)
@@ -52,11 +53,15 @@ ifeq ($(OS),Windows_NT)
 	RUN_WALLET := bin\wallet.exe
 	AUTH_BIN := bin/auth.exe
 	RUN_AUTH := bin\auth.exe
+	GATEWAY_BIN := bin/gateway.exe
+	RUN_GATEWAY := bin\gateway.exe
 else
 	WALLET_BIN := bin/wallet
 	RUN_WALLET := ./bin/wallet
 	AUTH_BIN := bin/auth
 	RUN_AUTH := ./bin/auth
+	GATEWAY_BIN := bin/gateway
+	RUN_GATEWAY := ./bin/gateway
 endif
 
 run-wallet: export WALLET_DATABASE_URL ?= $(DB_URL)
@@ -70,6 +75,12 @@ run-auth: export AUTH_PRIVATE_KEY_FILE ?= secrets/auth_ed25519.pem
 run-auth:
 	@go build -ldflags "-X main.version=$(VERSION)" -o $(AUTH_BIN) ./cmd/auth
 	@$(RUN_AUTH)
+
+# The public API on port 8080, in front of the other two.
+run-gateway: export GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem
+run-gateway:
+	@go build -ldflags "-X main.version=$(VERSION)" -o $(GATEWAY_BIN) ./cmd/gateway
+	@$(RUN_GATEWAY)
 
 	
 # A new Ed25519 key pair for signing access tokens, readable only by you. The

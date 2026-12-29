@@ -12,7 +12,7 @@ import (
 // NewClient returns a client for the Redis server at url, like
 // redis://localhost:6379/0. It connects lazily, and reconnects by itself, so a
 // Redis that's down now is used again as soon as it's back.
-func NewRedis(url string) (*goredis.Client, error) {
+func NewClient(url string) (*goredis.Client, error) {
 	opts, err := goredis.ParseURL(url)
 	if err != nil {
 		return nil, fmt.Errorf("redis parse url: %w", err)

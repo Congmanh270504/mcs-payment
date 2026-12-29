@@ -56,7 +56,7 @@ func main() {
 		logger.Error("connect to postgres", "err", err)
 		os.Exit(1)
 	}
-	rdb, err := redis.NewRedis(cfg.RedisUrl)
+	rdb, err := redis.NewClient(cfg.RedisUrl)
 	if err != nil {
 		logger.Error("connect to redis", "err", err)
 		os.Exit(1)
@@ -103,7 +103,9 @@ func main() {
 	// The wallet API, and a JSON 404
 	svc := wallet.NewService(wallet.NewStore(pool))
 	keys := idempotency.NewStore(pool, rdb)
-	wallet.NewHandler(svc, keys).Register(r)
+
+	api := r.Group("/v1", vertifier.Require())
+	wallet.NewHandler(svc, keys).Register(api)
 
 	r.HandleMethodNotAllowed = true
 	r.NoMethod(httpx.WrongMethod)

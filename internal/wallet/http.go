@@ -1,11 +1,13 @@
 package wallet
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/Congmanh270504/mcs-payment/internal/platform/apperr"
+	"github.com/Congmanh270504/mcs-payment/internal/platform/authn"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/httpx"
 	"github.com/Congmanh270504/mcs-payment/internal/platform/idempotency"
 	"github.com/gin-gonic/gin"
@@ -72,8 +74,16 @@ func NewHandler(svc *Service, key *idempotency.Store) *Handler {
 	return &Handler{svc: svc, key: key}
 }
 
-func caller(*http.Request) string {
-	return "anonymous"
+// caller returns the user who sent a request, as authn.Require stored it. If a
+// route ever misses Require, it's uuid.Nil, who owns nothing: it fails closed.
+func caller(ctx context.Context) uuid.UUID {
+	user, _ := authn.UserID(ctx)
+	return user
+}
+
+// as returns the Service acting for the user who sent r.
+func (h *Handler) as(c *gin.Context) *Service {
+	return h.svc.As(caller(c.Request.Context()))
 }
 
 // idempotent runs a request that moves money once per idempotency key. req is
@@ -81,13 +91,13 @@ func caller(*http.Request) string {
 // database transaction that completes the key, with a Service bound to it, so
 // the money moves and the key completes together, or not at all.
 func (h *Handler) idempotent(c *gin.Context, req any, do func(svc *Service) (idempotency.Response, error)) {
-	key, err := idempotency.NewKey(c, caller(c.Request), req)
+	key, err := idempotency.NewKey(c, caller(c.Request.Context()).String(), req)
 	if err != nil {
 		httpx.Error(c, err)
 		return
 	}
 	resq, err := h.key.Run(c, key, func(tx pgx.Tx) (idempotency.Response, error) {
-		return do(h.svc.WithTx(tx))
+		return do(h.as(c).WithTx(tx))
 	})
 	if err != nil {
 		httpx.Error(c, err)
@@ -97,13 +107,13 @@ func (h *Handler) idempotent(c *gin.Context, req any, do func(svc *Service) (ide
 }
 
 func (h *Handler) Register(r gin.IRouter) {
-	v1 := r.Group("/v1")
-	v1.POST("/wallets", h.createWallet)
-	v1.GET("/wallets/:id", h.getWallet)
-	v1.GET("/wallets/:id/balance", h.getBalance)
-	v1.POST("/wallets/:id/deposits", h.deposit)
-	v1.GET("/wallets/:id/entries", h.listEntries)
-	v1.POST("/transfers", h.transfer)
+	// v1 := r.Group("/v1")
+	r.POST("/wallets", h.createWallet)
+	r.GET("/wallets/:id", h.getWallet)
+	r.GET("/wallets/:id/balance", h.getBalance)
+	r.POST("/wallets/:id/deposits", h.deposit)
+	r.GET("/wallets/:id/entries", h.listEntries)
+	r.POST("/transfers", h.transfer)
 }
 
 // walletID reads the wallet ID from the URL. An ID that isn't a UUID can't
@@ -118,14 +128,13 @@ func walletID(c *gin.Context) (uuid.UUID, error) {
 
 func (h *Handler) createWallet(c *gin.Context) {
 	var req struct {
-		OwnerID  string `json:"owner_id"`
 		Currency string `json:"currency"`
 	}
 	if err := httpx.DecodeJSON(c, &req); err != nil {
 		httpx.Error(c, err)
 		return
 	}
-	acc, err := h.svc.CreateWallet(c.Request.Context(), req.OwnerID, req.Currency)
+	acc, err := h.svc.CreateWallet(c.Request.Context(), caller(c.Request.Context()).String(), req.Currency)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -140,7 +149,7 @@ func (h *Handler) getWallet(c *gin.Context) {
 		httpx.Error(c, err)
 		return
 	}
-	acc, err := h.svc.Wallet(c.Request.Context(), id)
+	acc, err := h.as(c).Wallet(c.Request.Context(), id)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -154,7 +163,7 @@ func (h *Handler) getBalance(c *gin.Context) {
 		httpx.Error(c, err)
 		return
 	}
-	b, err := h.svc.Balance(c.Request.Context(), id)
+	b, err := h.as(c).Balance(c.Request.Context(), id)
 	if err != nil {
 		httpx.Error(c, err)
 		return
@@ -238,7 +247,7 @@ func (h *Handler) listEntries(c *gin.Context) {
 		httpx.Error(c, v.Err())
 		return
 	}
-	page, err := h.svc.Entries(c.Request.Context(), id, c.Query("cursor"), limit)
+	page, err := h.as(c).Entries(c.Request.Context(), id, c.Query("cursor"), limit)
 	if err != nil {
 		httpx.Error(c, err)
 		return

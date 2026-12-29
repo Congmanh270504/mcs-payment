@@ -32,6 +32,7 @@ type Money struct {
 
 type Service struct {
 	store *Store
+	user  *uuid.UUID
 }
 
 func NewService(store *Store) *Service {
@@ -41,7 +42,13 @@ func NewService(store *Store) *Service {
 // WithTx returns a Service that does all its work inside tx, the caller's
 // database transaction. See Store.WithTx.
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx)}
+	return &Service{store: s.store.WithTx(tx), user: s.user}
+}
+
+// As returns a Service that acts for a user: it only sees their wallets. The
+// Service without a user sees everything, for our own code, like tests.
+func (s *Service) As(user uuid.UUID) *Service {
+	return &Service{store: s.store, user: &user}
 }
 
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.
@@ -90,10 +97,18 @@ func (s *Service) CreateWallet(ctx context.Context, ownerID string, currency str
 // return the wallet with the given id
 func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.store.Account(ctx, id)
-	if errors.Is(err, ErrAccountNotFound) || (err == nil && acc.Kind != KindWallet) {
+	if errors.Is(err, ErrAccountNotFound) || (err == nil && (!s.sees(acc))) {
 		return Account{}, ErrWalletNotFound
 	}
 	return acc, err
+}
+
+func (s *Service) sees(acc Account) bool {
+	// nil user sees everything
+	if acc.Kind != KindWallet {
+		return false
+	}
+	return s.user == nil || (acc.OwnerID != nil && *acc.OwnerID == *s.user)
 }
 
 func (s *Service) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
@@ -163,7 +178,8 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 	if err != nil {
 		return Transfer{}, err
 	}
-	toWallet, err := s.walletField(ctx, &v, "to", toID)
+	// Money can go to anyone's wallet: look the receiver up without a user.
+	toWallet, err := (&Service{store: s.store}).walletField(ctx, &v, "to", toID)
 	if err != nil {
 		return Transfer{}, err
 	}

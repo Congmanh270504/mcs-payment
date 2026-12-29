@@ -54,17 +54,27 @@ func classify(err error) (int, string) {
 // the error's message, so wrap them with words a client can read. Anything
 // else is our fault: it gets logged, and the client sees a generic message.
 func Error(c *gin.Context, err error) {
+	ErrorWriter(c.Writer, c.Request, err)
+	c.Abort()
+}
+
+// ErrorWriter writes err as a JSON error response to an http.ResponseWriter,
+// for standard-library callbacks such as httputil.ReverseProxy.ErrorHandler.
+func ErrorWriter(w http.ResponseWriter, r *http.Request, err error) {
 	status, code := classify(err)
 	d := errorDetail{Code: code, Message: err.Error()}
 	if valErr, ok := errors.AsType[*apperr.ValidationError](err); ok {
 		d.Fields = valErr.Fields
 	}
 	if status >= 500 {
-		slog.ErrorContext(c.Request.Context(), "request failed", "err", err)
+		slog.ErrorContext(r.Context(), "request failed", "err", err)
 		d.Message = "internal server error"
 	}
-	writeError(c, status, d)
-	c.Abort()
+	d.RequestID = RequestIDFrom(r.Context())
+	body, _ := json.Marshal(errorBody{Error: d})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(append(body, '\n'))
 }
 
 func writeError(c *gin.Context, status int, d errorDetail) {
