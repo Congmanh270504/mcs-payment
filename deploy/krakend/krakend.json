@@ -1,0 +1,336 @@
+{
+  "$schema": "https://www.krakend.io/schema/v3.json",
+  "version": 3,
+  "name": "mcs-payment API Gateway",
+  "port": 8080,
+  "timeout": "5000ms",
+  "cache_ttl": "0s",
+  "extra_config": {
+    "telemetry/logging": {
+      "level": "INFO",
+      "prefix": "[KRAKEND]",
+      "syslog": false,
+      "stdout": true
+    },
+    "telemetry/metrics": {
+      "collection_time": "30s",
+      "listen_address": ":8090"
+    },
+    "telemetry/influx": {
+      "address": "http://influxdb:8086",
+      "ttl": "25s",
+      "buffer_size": 100,
+      "username": "krakend-dev",
+      "password": "pas5w0rd"
+    },
+    "telemetry/opencensus": {
+      "sample_rate": 100,
+      "reporting_period": 1,
+      "enabled_layers": {
+        "backend": true,
+        "router": true
+      },
+      "exporters": {
+        "jaeger": {
+          "endpoint": "http://jaeger:14268/api/traces",
+          "service_name": "krakend"
+        }
+      }
+    },
+    "security/cors": {
+      "allow_origins": ["http://localhost:5173"],
+      "allow_methods": ["GET", "POST"],
+      "allow_headers": [
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Request-ID"
+      ],
+      "expose_headers": [
+        "X-Request-ID",
+        "Retry-After",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "Idempotent-Replayed"
+      ],
+      "max_age": "10m"
+    }
+  },
+  "endpoints": [
+    {
+      "@comment": "Auth: register (public)",
+      "endpoint": "/v1/auth/register",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "5s",
+      "input_headers": ["Content-Type", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8082"],
+          "url_pattern": "/v1/auth/register",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 20,
+          "every": "1m",
+          "capacity": 20,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Auth: login (public)",
+      "endpoint": "/v1/auth/login",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "5s",
+      "input_headers": ["Content-Type", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8082"],
+          "url_pattern": "/v1/auth/login",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 20,
+          "every": "1m",
+          "capacity": 20,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Auth: refresh (public)",
+      "endpoint": "/v1/auth/refresh",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "5s",
+      "input_headers": ["Content-Type", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8082"],
+          "url_pattern": "/v1/auth/refresh",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 20,
+          "every": "1m",
+          "capacity": 20,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Auth: logout",
+      "endpoint": "/v1/auth/logout",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "5s",
+      "input_headers": ["Authorization", "Content-Type", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8082"],
+          "url_pattern": "/v1/auth/logout",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Auth: current user profile",
+      "endpoint": "/v1/auth/me",
+      "method": "GET",
+      "output_encoding": "no-op",
+      "timeout": "5s",
+      "input_headers": ["Authorization", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8082"],
+          "url_pattern": "/v1/auth/me",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: create wallet",
+      "endpoint": "/v1/wallets",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": ["Authorization", "Content-Type", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/wallets",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: get wallet",
+      "endpoint": "/v1/wallets/{id}",
+      "method": "GET",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": ["Authorization", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/wallets/{id}",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: get balance",
+      "endpoint": "/v1/wallets/{id}/balance",
+      "method": "GET",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": ["Authorization", "X-Request-ID"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/wallets/{id}/balance",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: deposit (idempotent)",
+      "endpoint": "/v1/wallets/{id}/deposits",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": [
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Request-ID"
+      ],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/wallets/{id}/deposits",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: list ledger entries",
+      "endpoint": "/v1/wallets/{id}/entries",
+      "method": "GET",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": ["Authorization", "X-Request-ID"],
+      "input_query_strings": ["limit", "cursor"],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/wallets/{id}/entries",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    },
+    {
+      "@comment": "Wallet: transfer (idempotent)",
+      "endpoint": "/v1/transfers",
+      "method": "POST",
+      "output_encoding": "no-op",
+      "timeout": "3s",
+      "input_headers": [
+        "Authorization",
+        "Content-Type",
+        "Idempotency-Key",
+        "X-Request-ID"
+      ],
+      "backend": [
+        {
+          "host": ["http://host.docker.internal:8083"],
+          "url_pattern": "/v1/transfers",
+          "encoding": "no-op"
+        }
+      ],
+      "extra_config": {
+        "qos/ratelimit/router": {
+          "max_rate": 0,
+          "client_max_rate": 120,
+          "every": "1m",
+          "capacity": 120,
+          "strategy": "ip"
+        }
+      }
+    }
+  ]
+}
